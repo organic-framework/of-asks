@@ -1,0 +1,38 @@
+name: of-asks ci
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify package layout & syntax
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq lua5.4
+          test -f Benchfile.spec
+          test -f main.lua
+          luac5.4 -p Benchfile.spec
+          find . -name '*.lua' -not -path './.git/*' -print0 | xargs -0 -r -n1 luac5.4 -p
+          find . -name '*.sh' -not -path './.git/*' -print0 | xargs -0 -r -n1 sh -n
+          test -f records/events.lua
+          test -f records/views/asks.lua
+          test -f generators/question/app/objects/question.lua
+          test -f generators/question/app/objects/task.lua
+          test -f skills/decide-to-ask/SKILL.md
+          test -f skills/write-card/SKILL.md
+          test -f skills/take-answer/SKILL.md
+          python3 -m py_compile tests/package.py tests/as_extended.py

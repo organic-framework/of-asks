@@ -1,30 +1,52 @@
--- of-asks: the method. Each module names the code that does its work today (paths in the organic-framework tree).
--- What an organization changes: the setting escalate_after (config/settings/of-asks.lua), read by the pulse for a
--- delegation's bare `ask_unanswered` rule, and a hook before the module "file" (extensions/of-asks/*.lua), called
--- by `of ask` before a card is filed (bin/of_asks_package.py).
+-- of-asks v2: points of integration, 12 customizable settings, and customizable app objects.
 local records = require "records.events"
 
-roles { "asker", "decider" }             -- the decider is the owner, or the head of a delegated unit
+roles { "asker", "decider" }
 
-subject "question" {
-  states  = { "needed", "written", "filed", "delivered", "answered", "applied" },
-  exits   = { "decided_by_asker", "withdrawn", "superseded" },
-  records = records,
+-- Settings (17-of-asks-next.md §6)
+setting "route"                 { type = "enum",     values = { "unit_head_first", "owner" }, default = "unit_head_first" }
+setting "held_tags"             { type = "list",     default = { "money", "security_incident", "prod_change", "irreversible" } }
+setting "held_answer_in"        { type = "list",     values = { "herdr", "cli", "web", "chat" }, default = { "herdr", "cli", "web" } }
+setting "list_order"            { type = "enum",     values = { "urgent_then_oldest", "oldest_first", "newest_first" }, default = "urgent_then_oldest" }
+setting "urgent_within"         { type = "duration", default = "2h" }
+setting "escalate_after"        { type = "duration", default = "2h" }
+setting "remind_question_after" { type = "duration", default = "30m" }
+setting "remind_question_every" { type = "duration", default = "1h" }
+setting "remind_task_every"     { type = "duration", default = "2h" }
+setting "stale_after"           { type = "duration", default = "4h" }
+setting "dead_end_after"        { type = "duration", default = "24h" }
+setting "group_similar"         { type = "bool",     default = true }
+setting "check_time_estimates"  { type = "bool",     default = false }
+setting "card_reader"           { type = "enum",     values = { "off", "advise", "refuse" }, default = "off" }
+setting "spot_questions"        { type = "bool",     default = true }
+setting "spot_gate"             { type = "enum",     values = { "detectors", "all" }, default = "detectors" }
+setting "spot_model"            { type = "string",   default = "haiku" }
+setting "language"              { type = "language", default = "en" }
+
+-- Expected points of integration in the organization's app/objects/
+expects "question" {
+  required = { "create", "answer", "title", "addressee" },
+  optional = { "amend", "withdraw", "escalate", "options", "tags", "due", "blocking" },
 }
 
-setting "escalate_after" { type = "duration", default = "2h" }   -- when an unanswered routed card rises
+expects "task" {
+  required = { "create", "answer", "check", "reopen", "title", "addressee" },
+  optional = { "withdraw" },
+}
 
-module "decide"     { by = skill "decide-to-ask" }
-module "write-card" { by = skill "write-card", checks = "bin/of_ask_text.py" }
-module "file"       { on = command "ask", code = "bin/of: cmd_ask; bin/of_events.py: record, card_ref" }
-module "amend"      { on = command "ask --amend", code = "bin/of: cmd_ask" }
-module "deliver"    { on = record "of.agent_question",
-                      code = "bin/of_asks_tui.py, bin/of_asks_inbox.py, bin/of_herdr_asks.py, bin/of_asks_chat.py" }
-module "remind"     { on = schedule "the pulse, every 5 minutes", code = "bin/of_pulse.py: escalations" }
-module "answer"     { on = act "answer", by = role "decider", code = "bin/of_asks_answer.py" }
-module "take-answer" { on = record "of.agent_question_answered", by = skill "take-answer" }
-module "spot-question" { on = turn_end(), by = classifier "question",
-                         code = "bin/of_classify.py (candidates), bin/of_judge.py (the judge)" }
-module "blocked"    { on = turn_end(), code = "bin/of_blocked.py" }
+generator "question" { files = { "app/objects/question.lua", "app/objects/task.lua" } }
 
-extendable { "file" }
+-- Modules (bound to integration points, not hardcoded transition names)
+module "decide"        { by = skill "decide-to-ask" }
+module "write-card"    { by = skill "write-card" }
+module "file"          { on = command "ask",          performs = "create" }
+module "amend"         { on = command "ask --amend",  performs = "amend" }
+module "deliver"       { on = bound "create" }
+module "remind"        { on = schedule "every 5m" }
+module "escalate"      { on = schedule "every 5m",    performs = "escalate" }
+module "answer"        { on = act "answer",           performs = "answer", by = role "decider" }
+module "take-answer"   { on = bound "answer",         by = skill "take-answer" }
+module "spot-question" { on = turn_end(),             by = classifier "question" }
+module "blocked"       { on = turn_end() }
+
+extendable { "file", "deliver", "answer", "spot-question" }
